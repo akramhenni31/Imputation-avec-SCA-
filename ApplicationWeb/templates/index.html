@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Imputation par SCA</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>💧</text></svg>">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+  <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+</head>
+<body>
+<aside class="sidebar">
+  <h3>⚙️ Paramètres</h3>
+  <div class="presets" id="presets">
+    <button type="button" data-preset="5,10,1">⚡ Test</button>
+    <button type="button" data-preset="50,20,3">⚖️ Standard</button>
+    <button type="button" data-preset="100,30,5">🎯 Final</button>
+  </div>
+  <label class="field">Fichier CSV (sinon fichier local)
+    <input type="file" id="upload" accept=".csv">
+  </label>
+  <label class="field">epoch (T) : <b id="epoch_v">5</b>
+    <input type="range" id="epoch" min="5" max="200" step="5" value="5">
+  </label>
+  <label class="field">pop_size (P) : <b id="pop_v">10</b>
+    <input type="range" id="pop" min="5" max="50" step="5" value="10">
+  </label>
+  <label class="field">Nombre de seeds : <b id="n_seeds_v">1</b>
+    <input type="range" id="n_seeds" min="1" max="5" step="1" value="1">
+  </label>
+  <label class="field">Seed de départ
+    <input type="number" id="seed" min="0" max="999" value="42">
+  </label>
+  <p class="caption" id="budget"></p>
+  <p class="warn hidden" id="epoch_warn">epoch &lt; 20 : pour tester l'interface seulement, résultats peu interprétables.</p>
+</aside>
+
+<main>
+  <section class="hero">
+    <h1>💧 Imputation des valeurs manquantes par métaheuristiques</h1>
+    <p>Potabilité de l'eau : imputation par <b>moyenne</b>, <b>médiane</b> et <b>optimisation</b>
+    (SCA, hybrides…), sur un Train <b>déséquilibré</b> ou rééquilibré par <b>SMOTE</b>.</p>
+    <span class="badge">SCA · AOA · GA · PSO · GWO</span>
+    <span class="badge">KNN · SVM · MLP · RF</span>
+    <span class="badge">SMOTE</span>
+    <svg class="waves" viewBox="0 0 1200 60" preserveAspectRatio="none" aria-hidden="true">
+      <path class="w1" d="M0 30 Q150 0 300 30 T600 30 T900 30 T1200 30 T1500 30 T1800 30 T2100 30 T2400 30 V60 H0Z"/>
+      <path class="w2" d="M0 38 Q150 14 300 38 T600 38 T900 38 T1200 38 T1500 38 T1800 38 T2100 38 T2400 38 V60 H0Z"/>
+    </svg>
+  </section>
+
+  <details class="expander">
+    <summary>📖 Comment lire les résultats</summary>
+    <ul>
+      <li><b>ΔF1 vs moyenne</b> = F1 (SCA) − F1 (moyenne), en points de pourcentage. Positif : le SCA fait mieux que la méthode simple. Proche de 0 : la moyenne suffit.</li>
+      <li>Comparez <b>toujours chaque cas à sa propre référence</b> : SMOTE change le KNN, donc les F1 de A et de B ne sont pas sur la même échelle.</li>
+      <li><b>Réserve importante</b> : la fonction objectif du SCA utilise les étiquettes du Test. Une partie du gain vient donc de l'ajustement à ces étiquettes, ce que la moyenne et la médiane ne peuvent pas faire. C'est le protocole du TP, mais il faut le mentionner.</li>
+      <li>Avec 1 seule seed, des écarts de 1 à 3 points peuvent être du bruit. Utilisez 3 à 5 seeds (curseur à gauche) pour obtenir une moyenne ± écart-type.</li>
+    </ul>
+  </details>
+
+  <div id="alert" class="alert hidden"></div>
+  <div id="kpis" class="kpis"></div>
+
+  <nav class="tabs" id="tabs">
+    <button data-tab="t1" class="active">🆚 A vs B (un découpage)</button>
+    <button data-tab="t2">📈 Effet du découpage</button>
+    <button data-tab="t3">🔍 Découpage &amp; SMOTE</button>
+    <button data-tab="t4">🤖 Classifieurs</button>
+    <button data-tab="t5">⚔️ Optimiseurs</button>
+  </nav>
+
+  <section id="t1" class="panel active">
+    <label class="field inline">Part du Test <select id="ts1"></select></label>
+    <button class="btn" id="b1">🚀 Lancer A (déséquilibré) et B (SMOTE)</button>
+    <div class="progress hidden" id="p1"><div></div><span></span></div>
+    <div id="r1"></div>
+  </section>
+
+  <section id="t2" class="panel">
+    <div class="field">Parts de Test à comparer <div class="checks" id="splits2"></div></div>
+    <div class="field">Cas <div class="checks" id="cases2"></div></div>
+    <p class="caption" id="cap2"></p>
+    <button class="btn" id="b2">🚀 Lancer la comparaison</button>
+    <div class="progress hidden" id="p2"><div></div><span></span></div>
+    <div id="r2"></div>
+  </section>
+
+  <section id="t3" class="panel">
+    <h3>Données avant et après découpage Train/Test</h3>
+    <label class="field inline">Part du Test <select id="ts3"></select></label>
+    <div id="r3"></div>
+  </section>
+
+  <section id="t4" class="panel">
+    <h3>Exp. 3 : comparaison des classifieurs (KNN, SVM, MLP…)</h3>
+    <p class="caption">Même protocole pour tous : seul le classifieur, le « juge » du SCA, change. Les références (moyenne, médiane) sont recalculées pour chaque classifieur.</p>
+    <div class="field">Classifieurs <div class="checks" id="clfs4"></div></div>
+    <label class="field inline">Part du Test <select id="ts4"></select></label>
+    <div class="field">Cas <div class="checks" id="cases4"></div></div>
+    <p class="caption" id="cap4"></p>
+    <button class="btn" id="b4">🚀 Lancer la comparaison des classifieurs</button>
+    <div class="progress hidden" id="p4"><div></div><span></span></div>
+    <div id="r4"></div>
+  </section>
+
+  <section id="t5" class="panel">
+    <h3>Exp. 4 : comparaison des optimiseurs</h3>
+    <p class="caption">Mêmes epoch et pop_size, même classifieur, même découpage pour tous. Le nombre réel d'évaluations peut différer selon l'optimiseur (l'hybride SCA–GA en fait plus). « F1 optimiseur » désigne le F1 obtenu avec l'optimiseur choisi.</p>
+    <details class="expander">
+      <summary>🧬 Comment fonctionne l'hybride AOA–SCA ?</summary>
+      <p>Les deux algorithmes déplacent chaque candidat autour de la meilleure solution P*, mais différemment : le <b>SCA</b> oscille autour de P* avec une amplitude <code>r1</code> décroissante, l'<b>AOA</b> reconstruit la valeur à partir de P* seulement (division/multiplication, puis soustraction/addition) avec un pas piloté par <code>MOP</code>.</p>
+      <p><b>Hybride</b> : pour chaque composante (chaque NaN), à l'itération t sur T, on applique la règle SCA avec la probabilité <code>1 − t/T</code>, sinon la règle AOA. Rien ne garantit qu'il soit meilleur : il faut le mesurer avec plusieurs seeds. Les règles de l'AOA tendent à placer les valeurs près du centre des bornes, proche de la moyenne sur données normalisées.</p>
+    </details>
+    <details class="expander">
+      <summary>🧬 Comment fonctionne l'hybride SCA–GA ?</summary>
+      <p><b>Principe mémétique</b> : SCA pour l'exploration fine, GA pour la diversité. À chaque itération : mise à jour SCA de chaque individu ; toutes les <code>ga_freq</code> itérations, un cycle GA complet (tournoi k=3, croisement arithmétique pc=0,8, mutation gaussienne pm=0,1, élitisme de 2 individus).</p>
+      <p>À petit budget (epoch &lt; 20), le GA ne s'exprime presque pas. Testez avec epoch ≥ 30 et pop ≥ 20.</p>
+    </details>
+    <div class="field">Optimiseurs <div class="checks" id="opts5"></div></div>
+    <div class="row">
+      <label class="field inline">Classifieur (juge) <select id="clf5"></select></label>
+      <label class="field inline">Part du Test <select id="ts5"></select></label>
+    </div>
+    <div class="field">Cas <div class="checks" id="cases5"></div></div>
+    <p class="caption" id="cap5"></p>
+    <button class="btn" id="b5">🚀 Lancer la comparaison des optimiseurs</button>
+    <div class="progress hidden" id="p5"><div></div><span></span></div>
+    <div id="r5"></div>
+  </section>
+</main>
+<script src="{{ url_for('static', filename='js/app.js') }}"></script>
+</body>
+</html>
